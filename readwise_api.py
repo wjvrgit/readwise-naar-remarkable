@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Readwise Reader API client with rate limiting."""
 
+import logging
 import time
+from typing import Any
 
 import requests
+
+logger = logging.getLogger(__name__)
 
 
 class ReadwiseAPI:
@@ -12,17 +16,38 @@ class ReadwiseAPI:
     def __init__(self, access_token: str) -> None:
         self.access_token = access_token
         self.base_url = "https://readwise.io/api/v3"
-        self.session = requests.Session()
-        self.session.headers.update(
-            {
-                "Authorization": f"Token {access_token}",
-                "Content-Type": "application/json",
-            },
-        )
+        self._session: requests.Session | None = None
 
         # Rate limiting: 20 requests per minute = 3.1 seconds between requests
         self.min_request_interval = 3.1
-        self.last_request_time = 0
+        self.last_request_time = 0.0
+
+    @property
+    def session(self) -> requests.Session:
+        """Lazy-loaded session with proper headers."""
+        if self._session is None:
+            self._session = requests.Session()
+            self._session.headers.update(
+                {
+                    "Authorization": f"Token {self.access_token}",
+                    "Content-Type": "application/json",
+                },
+            )
+        return self._session
+
+    def close(self) -> None:
+        """Close the session and release resources."""
+        if self._session is not None:
+            self._session.close()
+            self._session = None
+
+    def __enter__(self) -> "ReadwiseAPI":
+        """Context manager entry."""
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        """Context manager exit - close session."""
+        self.close()
 
     def _rate_limit(self) -> None:
         """Implement rate limiting for Readwise API."""
@@ -35,7 +60,7 @@ class ReadwiseAPI:
 
         self.last_request_time = time.time()
 
-    def _make_request(self, method: str, url: str, **kwargs) -> requests.Response:
+    def _make_request(self, method: str, url: str, **kwargs: Any) -> requests.Response:
         """Make a rate-limited request with exponential backoff on errors."""
         max_retries = 5
         base_delay = 2
@@ -50,9 +75,7 @@ class ReadwiseAPI:
                     retry_after = int(
                         response.headers.get("Retry-After", base_delay * (2**attempt)),
                     )
-                    print(
-                        f"Readwise API rate limited. Waiting {retry_after} seconds...",
-                    )
+                    logger.warning("Readwise API rate limited. Waiting %d seconds...", retry_after)
                     time.sleep(retry_after)
                     continue
 
@@ -64,19 +87,19 @@ class ReadwiseAPI:
                     raise
 
                 delay = base_delay * (2**attempt)
-                print(f"Readwise API request failed (attempt {attempt + 1}): {e}")
-                print(f"Retrying in {delay} seconds...")
+                logger.warning("Readwise API request failed (attempt %d): %s", attempt + 1, e)
+                logger.debug("Retrying in %d seconds...", delay)
                 time.sleep(delay)
 
         msg = "Max retries exceeded for Readwise API"
         raise Exception(msg)
 
-    def get_documents(self, locations: list[str], tag: str) -> list[dict]:
+    def get_documents(self, locations: list[str], tag: str) -> list[dict[str, Any]]:
         """Fetch documents with specified locations and tag."""
         all_documents = []
 
         for location in locations:
-            print(f"Fetching documents from location: {location}")
+            logger.debug("Fetching documents from location: %s", location)
             page_cursor = None
 
             while True:

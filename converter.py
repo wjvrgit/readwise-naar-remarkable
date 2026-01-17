@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Document converter with rate-limited image fetching."""
 
+import logging
 import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import requests
 from bs4 import BeautifulSoup
 from ebooklib import epub
+
+logger = logging.getLogger(__name__)
 
 
 class RateLimitedImageFetcher:
@@ -17,11 +21,32 @@ class RateLimitedImageFetcher:
     def __init__(self) -> None:
         # 1 second between image requests to be respectful to servers
         self.min_interval = 1.0
-        self.last_request_time = 0
-        self.session = requests.Session()
-        self.session.headers.update(
-            {"User-Agent": "Mozilla/5.0 (compatible; ReadwiseRemarkableSync/1.0)"},
-        )
+        self.last_request_time = 0.0
+        self._session: requests.Session | None = None
+
+    @property
+    def session(self) -> requests.Session:
+        """Lazy-loaded session with proper headers."""
+        if self._session is None:
+            self._session = requests.Session()
+            self._session.headers.update(
+                {"User-Agent": "Mozilla/5.0 (compatible; ReadwiseRemarkableSync/1.0)"},
+            )
+        return self._session
+
+    def close(self) -> None:
+        """Close the session and release resources."""
+        if self._session is not None:
+            self._session.close()
+            self._session = None
+
+    def __enter__(self) -> "RateLimitedImageFetcher":
+        """Context manager entry."""
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        """Context manager exit - close session."""
+        self.close()
 
     def _rate_limit(self) -> None:
         """Implement rate limiting for image requests."""
@@ -49,16 +74,12 @@ class RateLimitedImageFetcher:
                     retry_after = int(
                         response.headers.get("Retry-After", base_delay * (2**attempt)),
                     )
-                    print(
-                        f"Image server rate limited. Waiting {retry_after} seconds...",
-                    )
+                    logger.warning("Image server rate limited. Waiting %d seconds...", retry_after)
                     time.sleep(retry_after)
                     continue
 
-                if (
-                    response.status_code == 403
-                ):  # Forbidden - often means hotlink protection
-                    print(f"Access forbidden for image: {url}")
+                if response.status_code == 403:  # Forbidden - often means hotlink protection
+                    logger.warning("Access forbidden for image: %s", url)
                     return None
 
                 response.raise_for_status()
@@ -72,14 +93,12 @@ class RateLimitedImageFetcher:
 
             except requests.exceptions.RequestException as e:
                 if attempt == max_retries - 1:
-                    print(
-                        f"Failed to fetch image after {max_retries} attempts: {url} - {e}",
-                    )
+                    logger.warning("Failed to fetch image after %d attempts: %s - %s", max_retries, url, e)
                     return None
 
                 delay = base_delay * (2**attempt)
-                print(f"Image fetch failed (attempt {attempt + 1}): {url} - {e}")
-                print(f"Retrying in {delay} seconds...")
+                logger.debug("Image fetch failed (attempt %d): %s - %s", attempt + 1, url, e)
+                logger.debug("Retrying in %d seconds...", delay)
                 time.sleep(delay)
 
         return None
@@ -90,6 +109,18 @@ class DocumentConverter:
 
     def __init__(self) -> None:
         self.image_fetcher = RateLimitedImageFetcher()
+
+    def close(self) -> None:
+        """Close resources."""
+        self.image_fetcher.close()
+
+    def __enter__(self) -> "DocumentConverter":
+        """Context manager entry."""
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        """Context manager exit - close resources."""
+        self.close()
 
     @staticmethod
     def clean_filename(title: str) -> str:
@@ -135,7 +166,7 @@ class DocumentConverter:
             total_images = len(soup.find_all("img"))
 
             if total_images > 0:
-                print(f"Processing {total_images} images...")
+                logger.info("Processing %d images...", total_images)
 
             for img in soup.find_all("img"):
                 src = img.get("src")
@@ -158,9 +189,9 @@ class DocumentConverter:
                             img["style"] = "max-width: 100%; height: auto;"
                             img_counter += 1
                         except Exception as e:
-                            print(f"Failed to process image {src}: {e}")
+                            logger.warning("Failed to process image %s: %s", src, e)
                     else:
-                        print(f"Failed to fetch image: {src}")
+                        logger.debug("Failed to fetch image: %s", src)
 
             # Get body content or use as-is
             body = soup.find("body")

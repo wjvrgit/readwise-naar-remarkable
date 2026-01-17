@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Export tracking for the Readwise to reMarkable sync tool."""
 
+import logging
 import re
 from datetime import UTC, datetime
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 
 class ExportTracker:
@@ -31,7 +34,7 @@ class ExportTracker:
                         if match:
                             self.exported_docs.add(match.group(1))
         except Exception as e:
-            print(f"Warning: Could not load exported files: {e}")
+            logger.warning("Could not load exported files: %s", e)
 
     def is_exported(self, doc_id: str) -> bool:
         """Check if a document has already been exported."""

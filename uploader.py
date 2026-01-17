@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """reMarkable uploader using rmapi."""
 
+import logging
 import os
 import subprocess
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 
 class RemarkableUploader:
@@ -43,15 +46,15 @@ class RemarkableUploader:
 
             if result.returncode != 0 or not result.stdout.strip():
                 # Create folder
-                print(f"Creating folder '{self.folder}' on reMarkable...")
+                logger.info("Creating folder '%s' on reMarkable...", self.folder)
                 subprocess.run([self.rmapi_path, "mkdir", self.folder], check=True)
         except subprocess.CalledProcessError as e:
-            print(f"Warning: Could not ensure folder exists: {e}")
+            logger.warning("Could not ensure folder exists: %s", e)
 
     def upload_file(self, file_path: Path) -> bool:
         """Upload a file to reMarkable."""
         try:
-            print(f"Uploading {file_path.name} to reMarkable...")
+            logger.debug("Uploading %s to reMarkable...", file_path.name)
 
             # Change to temp directory to ensure relative path upload
             original_cwd = Path.cwd()
@@ -62,11 +65,11 @@ class RemarkableUploader:
             finally:
                 os.chdir(original_cwd)
 
-            print(f"Successfully uploaded {file_path.name}")
+            logger.debug("Successfully uploaded %s", file_path.name)
             return True
 
         except subprocess.CalledProcessError as e:
-            print(f"Failed to upload {file_path.name}: {e}")
+            logger.error("Failed to upload %s: %s", file_path.name, e)
             if e.stderr:
-                print(f"Error output: {e.stderr}")
+                logger.error("Error output: %s", e.stderr)
             return False
